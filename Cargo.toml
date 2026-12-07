@@ -1,8 +1,8 @@
 [package]
 name = "niello-settings"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
-description = "Change Niello-specific settings from the command line (authentication method, ...)"
+description = "Change Niello-specific settings from the command line (sudo and login authentication methods)"
 license = "MIT"
 
 [[bin]]

@@ -28,7 +28,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' 2>/dev/null || true)
-          if [ -z "$LATEST_TAG" ]; then
+          # A deliberate minor/major bump wins: when Cargo.toml's
+          # version is ahead of the latest release, release it as-is
+          # instead of patch-bumping.
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/^version = "([^"]+)".*/\1/' || true)
+          NEW_TAG=""
+          if echo "$CARGO_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            if [ -z "$LATEST_TAG" ] || [ "$CARGO_VER" != "${LATEST_TAG#v}" ]; then
+              if [ -z "$LATEST_TAG" ] || [ "$(printf '%s\n%s\n' "${LATEST_TAG#v}" "$CARGO_VER" | sort -V | tail -1)" = "$CARGO_VER" ]; then
+                if ! gh release view "v$CARGO_VER" >/dev/null 2>&1; then
+                  NEW_TAG="v$CARGO_VER"
+                fi
+              fi
+            fi
+          fi
+          if [ -n "$NEW_TAG" ]; then
+            echo "Using Cargo.toml version: $NEW_TAG (latest existing: ${LATEST_TAG:-none})"
+          elif [ -z "$LATEST_TAG" ]; then
             NEW_TAG="v0.0.0"
           else
             if ! echo "$LATEST_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
