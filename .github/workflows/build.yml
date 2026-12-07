@@ -1,0 +1,123 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # The version comes from the latest GitHub release; Cargo.toml
+      # is synced to it below so `niello-settings --version` always
+      # matches the tag.
+      - name: Determine next version
+        id: tag
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' 2>/dev/null || true)
+          if [ -z "$LATEST_TAG" ]; then
+            NEW_TAG="v0.0.0"
+          else
+            if ! echo "$LATEST_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "Latest release tag '$LATEST_TAG' is not vX.Y.Z; refusing to guess." >&2
+              exit 1
+            fi
+            BASE="${LATEST_TAG#v}"
+            MAJOR="${BASE%%.*}"
+            REST="${BASE#*.}"
+            MINOR="${REST%%.*}"
+            PATCH="${REST#*.}"
+            # If the computed tag already exists, keep bumping the patch
+            # component until a free one is found.
+            while true; do
+              CANDIDATE="v${MAJOR}.${MINOR}.${PATCH}"
+              if ! gh release view "$CANDIDATE" >/dev/null 2>&1; then
+                NEW_TAG="$CANDIDATE"
+                break
+              fi
+              PATCH=$((PATCH + 1))
+            done
+          fi
+          echo "new_tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+          echo "Next release: $NEW_TAG (latest existing: ${LATEST_TAG:-none})"
+
+      - name: Sync Cargo.toml version
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          NEW_TAG="${{ steps.tag.outputs.new_tag }}"
+          sed -i "0,/^version = \".*\"/s//version = \"${NEW_TAG#v}\"/" Cargo.toml
+          git config user.email "niello-settings-bot@akinus21.com"
+          git config user.name "Niello Settings Bot"
+          git add Cargo.toml
+          if git diff --cached --quiet; then
+            echo "Cargo.toml already at ${NEW_TAG#v}"
+          else
+            git commit -m "chore: bump niello-settings to ${NEW_TAG}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Create GitHub Release
+        id: release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NEW_TAG="${{ steps.tag.outputs.new_tag }}"
+          cp target/release/niello-settings ./niello-settings
+          SHA256=$(sha256sum niello-settings | awk '{print $1}')
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          gh release create "$NEW_TAG" niello-settings --title "$NEW_TAG" --notes "Release $NEW_TAG"
+
+      # The tap push uses a per-repo deploy key (write access to
+      # homebrew-tap only), stored as this repo's TAP_DEPLOY_KEY
+      # secret — no broad PAT in CI.
+      - name: Checkout homebrew-tap
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          repository: Akinus21/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+          path: tap-homebrew-tap
+
+      - name: Update homebrew tap
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          git config --global user.email "niello-settings-bot@akinus21.com"
+          git config --global user.name "Niello Settings Bot"
+
+          NEW_TAG="${{ steps.tag.outputs.new_tag }}"
+          SHA256="${{ steps.release.outputs.sha256 }}"
+          BINARY_URL="https://github.com/Akinus21/niello-settings/releases/download/${NEW_TAG}/niello-settings"
+
+          export NIELLO_SETTINGS_VERSION="${NEW_TAG#v}"
+
+          cd "$GITHUB_WORKSPACE/tap-homebrew-tap"
+          mkdir -p Formula
+
+          sed -e "s|{{VERSION}}|${NIELLO_SETTINGS_VERSION}|g" \
+              -e "s|{{URL}}|${BINARY_URL}|g" \
+              -e "s|{{SHA256}}|${SHA256}|g" \
+              "$GITHUB_WORKSPACE/.github/workflows/niello_settings_formula.tpl" > Formula/niello-settings.rb
+
+          git add Formula/niello-settings.rb
+          git commit -m "Update niello-settings to ${NEW_TAG}"
+          git push origin "HEAD:master"

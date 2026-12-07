@@ -1,0 +1,10 @@
+[package]
+name = "niello-settings"
+version = "0.0.0"
+edition = "2021"
+description = "Change Niello-specific settings from the command line (authentication method, ...)"
+license = "MIT"
+
+[[bin]]
+name = "niello-settings"
+path = "src/main.rs"
