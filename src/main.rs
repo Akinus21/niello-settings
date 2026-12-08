@@ -117,16 +117,21 @@ impl From<PamState> for Setting {
 // Paths and small helpers
 // ---------------------------------------------------------------------
 
-/// Root prefix for all managed paths ("" = the real system root).
+/// Root prefix for all managed paths ("/" = the real system root).
+/// This must be an absolute path: an empty prefix would make every
+/// managed path relative to the caller's working directory, so the
+/// same command would see different files depending on where it was
+/// invoked from (the v0.1.0 bug: status read "not-installed" from any
+/// directory other than /).
 fn root_prefix() -> PathBuf {
     match env::var("NIELLO_SETTINGS_ROOT") {
         Ok(v) if !v.is_empty() => PathBuf::from(v),
-        _ => PathBuf::new(),
+        _ => PathBuf::from("/"),
     }
 }
 
 fn fixture_mode(root: &Path) -> bool {
-    !root.as_os_str().is_empty()
+    root != Path::new("/")
 }
 
 fn pam_path(root: &Path, name: &str) -> PathBuf {
@@ -1086,6 +1091,20 @@ mod tests {
     /// Exactly what Niello's Containerfile writes to /etc/greetd/config.toml.
     const GREETD_STOCK: &str = "[terminal]\nvt = 1\n\n[default_session]\ncommand = \"/bin/bash /etc/greetd/noctalia-greeter-launch.sh\"\nuser = \"greeter\"\n";
     const ALICE: Option<&str> = Some("alice");
+
+    // --- root prefix (v0.1.1 regression) --------------------------------
+
+    #[test]
+    fn default_root_is_absolute_system_root() {
+        // v0.1.0 returned an empty prefix, which made every managed
+        // path relative to the caller's working directory: status
+        // reported "not-installed" from anywhere but /.
+        std::env::remove_var("NIELLO_SETTINGS_ROOT");
+        assert_eq!(root_prefix(), PathBuf::from("/"));
+        assert!(pam_path(&root_prefix(), "sudo").is_absolute());
+        assert!(!fixture_mode(Path::new("/")));
+        assert!(fixture_mode(Path::new("/tmp/fixture")));
+    }
 
     // --- the managed line (carried over from v0.0.0) -----------------
 
