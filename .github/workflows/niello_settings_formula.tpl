@@ -8,6 +8,7 @@ class NielloSettings < Formula
 
   def install
     bin.install "niello-settings"
+    bin.install "niello-greeter"
   end
 
   test do

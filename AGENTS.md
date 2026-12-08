@@ -30,7 +30,14 @@ modeled on Slag's pipeline:
    bump commit — `niello-settings --version` prints
    `CARGO_PKG_VERSION`, so the two must never drift.
 3. Builds, runs `cargo test --release`, and creates the GitHub
-   release with the bare `niello-settings` binary as its only asset.
+   release with a single tarball asset
+   (`niello-settings-vX.Y.Z.tar.gz`) containing both binaries:
+   `niello-settings` (the CLI) and `niello-greeter` (the
+   method-aware greetd greeter in src/greeter.rs — it reads the
+   login method the CLI maintains and, for `duo`, runs the greetd
+   auth conversation itself so the Duo push fires without any
+   interaction at the machine; every other state, and every Duo
+   failure, execs the fallback greeter).
 4. Renders `.github/workflows/niello_settings_formula.tpl` into
    `Akinus21/homebrew-tap` (`Formula/niello-settings.rb`, branch
    master) using this repo's `TAP_DEPLOY_KEY` secret (a deploy key
@@ -39,5 +46,5 @@ modeled on Slag's pipeline:
 Rules:
 
 - Formula `sha256` values are always the real `sha256sum` output of
-  the uploaded binary — never a placeholder or an ID.
+  the uploaded release tarball — never a placeholder or an ID.
 - The release API creates the tag; never push tags separately.

@@ -1,6 +1,6 @@
 [package]
 name = "niello-settings"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 description = "Change Niello-specific settings from the command line (sudo and login authentication methods)"
 license = "MIT"
@@ -8,3 +8,7 @@ license = "MIT"
 [[bin]]
 name = "niello-settings"
 path = "src/main.rs"
+
+[[bin]]
+name = "niello-greeter"
+path = "src/greeter.rs"

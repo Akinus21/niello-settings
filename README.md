@@ -17,7 +17,7 @@ niello-settings login none      # autologin at boot
 niello-settings login password  # stock password stack only
 niello-settings login duo       # Duo Push primary, password fallback
 
-niello-settings duo provisioned # yes | no (real Duo keys in /etc/duo/pam_duo.conf?)
+niello-settings duo provisioned # yes | no | unknown (unknown: config unreadable without root)
 ```
 
 The settings apply to the invoking user (under `pkexec`, the user
@@ -72,6 +72,33 @@ polkit-1.
   authenticates against the login stack as wired, and the login
   keyring is not unlocked by the greeter — niello-init offers a
   once-per-session keyring unlock prompt when autologin is on.
+
+### niello-greeter — the method-aware greeter
+
+The release also ships `niello-greeter`, a tiny greetd greeter the
+Niello image installs as greetd's `[default_session]`. Stock
+greeter UIs only start PAM when their form is submitted, so a Duo
+login still demands a keystroke at the machine. niello-greeter
+instead reads the login method the CLI maintains:
+
+- `duo` — it starts the greetd auth session for the primary user
+  immediately (greetd-ipc(7)); pam_duo fires its push with no
+  interaction at the machine, and on approval the desktop session
+  starts.
+- `password` — it execs the full greeter (Noctalia's) untouched;
+  no push is fired.
+- `none` — greetd's `[initial_session]` boots straight to the
+  desktop, so this greeter only runs after a logout; it hands over
+  to the full greeter.
+- Any Duo failure — denied or timed-out push, a PAM prompt that
+  needs real input (passcode, password), any IPC error — cancels
+  the session and execs the full greeter. The Duo path can never
+  lock anyone out.
+
+Options: `--user <name>` (default: `NIELLO_GREETER_USER`, else the
+uid-1000 account), `--fallback <script>` (default
+`/etc/greetd/noctalia-greeter-launch.sh`), `--session <cmd>`
+(default `niri-session`).
 
 ### Rules that apply to both settings
 
