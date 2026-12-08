@@ -407,6 +407,26 @@ fn is_provisioned(root: &Path) -> bool {
     }
 }
 
+/// The `duo provisioned` answer as a token: "yes", "no", or
+/// "unknown". The real config is root-only (0600) because it holds
+/// the secret key, so an unprivileged caller cannot read it — that
+/// case is "unknown", not "no" (the v0.1.1 bug: it always answered
+/// "no" when run as the desktop user, including from the plugin).
+/// A missing config is a genuine "no".
+fn provisioned_token(root: &Path) -> &'static str {
+    match fs::read_to_string(duo_conf_path(root)) {
+        Ok(contents) => {
+            if contents.contains(PLACEHOLDER) {
+                "no"
+            } else {
+                "yes"
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "no",
+        Err(_) => "unknown",
+    }
+}
+
 // ---------------------------------------------------------------------
 // sudo setting: passwordless artifacts
 // ---------------------------------------------------------------------
@@ -944,7 +964,7 @@ fn usage() -> &'static str {
      \x20 login none         autologin: boot straight to the desktop\n\
      \x20 login password     stock password stack only (Duo line commented)\n\
      \x20 login duo          Duo Push primary, password fallback\n\
-     \x20 duo provisioned    print yes/no: are real Duo keys provisioned?\n\
+     \x20 duo provisioned    print yes/no/unknown: are real Duo keys provisioned?\n\
      \x20 --version          print the version\n"
 }
 
@@ -994,7 +1014,7 @@ fn run() -> u8 {
         },
         Some("duo") => match args.get(1).map(String::as_str) {
             Some("provisioned") => {
-                println!("{}", if is_provisioned(&root) { "yes" } else { "no" });
+                println!("{}", provisioned_token(&root));
                 EXIT_OK
             }
             _ => {
@@ -1149,6 +1169,23 @@ mod tests {
             "[duo]\nikey = DIXXXXXXXXXXXXXXXXXX\nskey = real-secret\nhost = api-duo.example.com\nfailmode = secure\nautopush = yes\nprompts = 1\n",
         );
         assert!(is_provisioned(&fx.0));
+    }
+
+    #[test]
+    fn provisioned_token_states() {
+        let fx = Fixture::new();
+        // Missing config: a genuine "no".
+        assert_eq!(provisioned_token(&fx.0), "no");
+        fx.write_rel(
+            DUO_CONF,
+            "[duo]\nikey = PROVISION_ME\nskey = PROVISION_ME\nhost = PROVISION_ME\nfailmode = secure\n",
+        );
+        assert_eq!(provisioned_token(&fx.0), "no");
+        fx.write_rel(
+            DUO_CONF,
+            "[duo]\nikey = DIXXXXXXXXXXXXXXXXXX\nskey = real-secret\nhost = api-duo.example.com\nfailmode = secure\n",
+        );
+        assert_eq!(provisioned_token(&fx.0), "yes");
     }
 
     // --- user resolution ----------------------------------------------
